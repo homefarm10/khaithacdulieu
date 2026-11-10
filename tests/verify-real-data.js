@@ -24,6 +24,7 @@ const { createApp } = require('../server');
     const processed = await request('/api/table?table=processed');
     assert.equal(processed.columns.length, 9);
     const meta = await request('/api/cluster', 'POST');
+    assert.equal(meta.clusterCount, 11);
     const clustered = await request('/api/table?table=clustered');
     assert.equal(clustered.total, processed.total);
     assert.deepEqual(clustered.columns, [...processed.columns, 'FCM_Label']);

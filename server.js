@@ -93,11 +93,22 @@ function createApp(options = {}) {
     res.json(await bridge.request({ action: 'table', table, page: Number(pageText) }));
   });
   app.post('/api/process', async (_req, res) => res.json(await bridge.request({ action: 'process' })));
-  app.post('/api/cluster', async (_req, res) => res.json(await bridge.request({ action: 'cluster' })));
+  app.post('/api/cluster', express.json({ strict: false }), async (req, res) => {
+    const body = req.body === undefined ? {} : req.body;
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      throw new ApiError('Nội dung yêu cầu phải là đối tượng JSON.', 400);
+    }
+    const clusterCount = Object.hasOwn(body, 'clusterCount') ? body.clusterCount : 11;
+    if (!Number.isSafeInteger(clusterCount) || clusterCount < 2) {
+      throw new ApiError('Số cụm phải là số nguyên từ 2 trở lên.', 400);
+    }
+    res.json(await bridge.request({ action: 'cluster', clusterCount }));
+  });
   app.post('/api/cluster/auto', async (_req, res) => res.json(await bridge.request({ action: 'cluster_auto' })));
   app.use('/api', (_req, _res, next) => next(new ApiError('API không tồn tại.', 404)));
   app.use(express.static(path.join(__dirname, 'public')));
   app.use((error, _req, res, _next) => {
+    if (error.type === 'entity.parse.failed') return res.status(400).json({ error: 'Nội dung JSON không hợp lệ.' });
     res.status(error.status || 500).json({ error: error.status ? error.message : 'Lỗi server. Xem log để biết chi tiết.' });
   });
   return { app, bridge };

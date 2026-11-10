@@ -78,8 +78,18 @@ class DataService:
                 raise RequestError("Hãy xử lý dữ liệu trước khi chạy FCM.", 409)
             automatic = action == "cluster_auto"
             table = "auto_clustered" if automatic else "clustered"
-            if table not in self.tables:
-                frame = self.tables["processed"]
+            frame = self.tables["processed"]
+            if not automatic:
+                count = request.get("clusterCount", 11)
+                if type(count) is not int or count < 2 or count > 9007199254740991:
+                    raise RequestError("Số cụm phải là số nguyên từ 2 trở lên.")
+                limit = min(len(frame), len(frame[["Recency", "Frequency", "Monetary"]].drop_duplicates()))
+                if count > limit:
+                    raise RequestError(
+                        f"Không thể chia {count} cụm: dữ liệu chỉ hỗ trợ tối đa {limit} cụm "
+                        "theo số khách hàng và số điểm RFM khác nhau.", 422
+                    )
+            if table not in self.tables or (not automatic and count != self.cluster_count):
                 try:
                     features = StandardScaler().fit_transform(
                         np.log1p(frame[["Recency", "Frequency", "Monetary"]])
@@ -87,7 +97,6 @@ class DataService:
                     if automatic:
                         count, elbow_results, model = find_fcm_elbow(features, k_min=2, k_max=15, m=2)
                     else:
-                        count = int(frame["Segment"].nunique())
                         model = FCM(count, m=1.5).fit(features)
                     if (not np.isfinite(model.U).all()
                             or not np.isfinite(model.V).all()

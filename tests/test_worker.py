@@ -62,14 +62,94 @@ class WorkerTest(unittest.TestCase):
         pd.testing.assert_frame_equal(service.tables["processed"], expected)
         self.assertEqual(len(expected), 120)
         transformed = StandardScaler().fit_transform(np.log1p(expected[["Recency", "Frequency", "Monetary"]]))
-        model = FCM(expected.Segment.nunique(), m=1.5).fit(transformed)
-        service.handle({"action": "cluster"})
+        model = FCM(11, m=1.5).fit(transformed)
+        self.assertEqual(service.handle({"action": "cluster"})["clusterCount"], 11)
         actual = service.tables["clustered"]
         np.testing.assert_array_equal(actual.FCM_Label, model.predict(model.U))
         pd.testing.assert_frame_equal(actual.drop(columns="FCM_Label"), expected)
         self.assertEqual(actual.FCM_Label.min(), 0)
         service.handle({"action": "process"})
         self.assertIn("clustered", service.tables)
+
+    def test_custom_clustering_replaces_only_latest_result_and_caches_same_count(self):
+        service = DataService(self.path)
+        with contextlib.redirect_stdout(io.StringIO()):
+            service.handle({"action": "process"})
+        processed = service.tables["processed"].copy()
+        features = StandardScaler().fit_transform(np.log1p(processed[["Recency", "Frequency", "Monetary"]]))
+        with patch("worker.FCM", wraps=FCM) as factory:
+            for index, count in enumerate((11, 5, 3, 11), 1):
+                meta = service.handle({"action": "cluster", "clusterCount": count})
+                self.assertEqual(meta["clusterCount"], count)
+                self.assertEqual(factory.call_count, index)
+                cached = service.tables["clustered"]
+                service.handle({"action": "cluster", "clusterCount": count})
+                self.assertIs(service.tables["clustered"], cached)
+                self.assertEqual(factory.call_count, index)
+                expected = FCM(count, m=1.5).fit(features)
+                np.testing.assert_array_equal(cached.FCM_Label, expected.predict(expected.U))
+                rows = []
+                for page in (1, 2, 3):
+                    result = service.handle({"action": "table", "table": "clustered", "page": page})
+                    self.assertEqual(result["clusterCount"], count)
+                    rows.extend(result["rows"])
+                self.assertEqual(len(rows), len(processed))
+                self.assertTrue(all(0 <= row[-1] < count for row in rows))
+        pd.testing.assert_frame_equal(service.tables["processed"], processed)
+
+    def test_invalid_custom_count_and_failed_fit_preserve_previous_result(self):
+        service = DataService(self.path)
+        with contextlib.redirect_stdout(io.StringIO()):
+            service.handle({"action": "process"})
+        service.handle({"action": "cluster", "clusterCount": 5})
+        previous = service.tables["clustered"]
+        for count in (None, "", "5", True, False, [], {}, -1, 0, 1, 2.5, 9007199254740992):
+            with self.subTest(count=count), self.assertRaises(RequestError) as error:
+                service.handle({"action": "cluster", "clusterCount": count})
+            self.assertEqual(error.exception.status, 400)
+            self.assertIs(service.tables["clustered"], previous)
+            self.assertEqual(service.cluster_count, 5)
+        with self.assertRaises(RequestError) as error:
+            service.handle({"action": "cluster", "clusterCount": 121})
+        self.assertEqual(error.exception.status, 422)
+        for failure in (ValueError("invalid"), FloatingPointError("invalid")):
+            with patch("worker.FCM", side_effect=failure):
+                with self.assertRaises(RequestError) as error:
+                    service.handle({"action": "cluster", "clusterCount": 3})
+            self.assertEqual(error.exception.status, 422)
+            self.assertIs(service.tables["clustered"], previous)
+            self.assertEqual(service.cluster_count, 5)
+        with patch("worker.FCM") as factory:
+            factory.return_value.fit.return_value = FCM(3, m=1.5)
+            model = factory.return_value.fit.return_value
+            model.U = np.full((120, 3), 1 / 3)
+            model.V = np.full((3, 3), np.nan)
+            with self.assertRaises(RequestError) as error:
+                service.handle({"action": "cluster", "clusterCount": 3})
+            self.assertEqual(error.exception.status, 422)
+            self.assertIs(service.tables["clustered"], previous)
+            self.assertEqual(service.cluster_count, 5)
+
+    def test_fixed_count_checks_unique_points_and_does_not_reduce_default(self):
+        service = DataService(self.path)
+        with contextlib.redirect_stdout(io.StringIO()):
+            service.handle({"action": "process"})
+        frame = service.tables["processed"].iloc[:3].copy()
+        service.tables["processed"] = frame
+        with self.assertRaises(RequestError) as error:
+            service.handle({"action": "cluster"})
+        self.assertEqual(error.exception.status, 422)
+        self.assertIn("11", str(error.exception))
+        self.assertNotIn("clustered", service.tables)
+        self.assertIsNone(service.cluster_count)
+        # Three customers, but only one distinct RFM point.
+        for column in ("Recency", "Frequency", "Monetary"):
+            frame[column] = frame[column].iloc[0]
+        with self.assertRaises(RequestError) as error:
+            service.handle({"action": "cluster", "clusterCount": 2})
+        self.assertEqual(error.exception.status, 422)
+        self.assertIn("tối đa 1", str(error.exception))
+        pd.testing.assert_frame_equal(service.tables["processed"], frame)
 
     def test_missing_data_and_wrong_order(self):
         service = DataService(self.path.parent / "absent.csv")
