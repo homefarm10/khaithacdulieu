@@ -89,11 +89,12 @@ function createApp(options = {}) {
     if (typeof pageText !== 'string' || !/^[1-9]\d*$/.test(pageText) || !Number.isSafeInteger(Number(pageText))) {
       throw new ApiError('Số trang phải là số nguyên dương.', 400);
     }
-    if (!['raw', 'processed', 'clustered'].includes(table)) throw new ApiError('Bảng dữ liệu không hợp lệ.', 400);
+    if (!['raw', 'processed', 'clustered', 'auto_clustered'].includes(table)) throw new ApiError('Bảng dữ liệu không hợp lệ.', 400);
     res.json(await bridge.request({ action: 'table', table, page: Number(pageText) }));
   });
   app.post('/api/process', async (_req, res) => res.json(await bridge.request({ action: 'process' })));
   app.post('/api/cluster', async (_req, res) => res.json(await bridge.request({ action: 'cluster' })));
+  app.post('/api/cluster/auto', async (_req, res) => res.json(await bridge.request({ action: 'cluster_auto' })));
   app.use('/api', (_req, _res, next) => next(new ApiError('API không tồn tại.', 404)));
   app.use(express.static(path.join(__dirname, 'public')));
   app.use((error, _req, res, _next) => {

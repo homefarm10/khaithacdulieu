@@ -8,8 +8,10 @@ import traceback
 import numpy as np
 import pandas as pd
 from sklearn.preprocessing import StandardScaler
+from scipy.spatial.distance import cdist
 
 from FCM import FCM
+from Elbow import find_fcm_elbow
 from xulydl import xulydulieu
 
 
@@ -24,19 +26,23 @@ class DataService:
         self.path = Path(path)
         self.tables = {}
         self.cluster_count = None
+        self.auto_cluster_count = None
+        self.elbow = None
 
     def metadata(self):
         return {
             "available": list(self.tables),
             "counts": {name: len(frame) for name, frame in self.tables.items()},
             "clusterCount": self.cluster_count,
+            "autoClusterCount": self.auto_cluster_count,
+            "elbow": self.elbow,
         }
 
     def handle(self, request):
         action = request.get("action")
         if action == "table":
             name = request.get("table", "raw")
-            if name not in ("raw", "processed", "clustered"):
+            if name not in ("raw", "processed", "clustered", "auto_clustered"):
                 raise RequestError("Bảng dữ liệu không hợp lệ.")
             page = request.get("page", 1)
             if type(page) is not int or page < 1:
@@ -67,23 +73,44 @@ class DataService:
                     raise RequestError("Không còn khách hàng hợp lệ sau khi làm sạch.", 422)
                 self.tables["processed"] = frame
             return self.metadata()
-        if action == "cluster":
+        if action in ("cluster", "cluster_auto"):
             if "processed" not in self.tables:
                 raise RequestError("Hãy xử lý dữ liệu trước khi chạy FCM.", 409)
-            if "clustered" not in self.tables:
+            automatic = action == "cluster_auto"
+            table = "auto_clustered" if automatic else "clustered"
+            if table not in self.tables:
                 frame = self.tables["processed"]
-                features = StandardScaler().fit_transform(
-                    np.log1p(frame[["Recency", "Frequency", "Monetary"]])
-                )
-                count = frame["Segment"].nunique()
-                model = FCM(count, m=1.5)
-                model.fit(features)
-                if not np.isfinite(model.U).all():
-                    raise RequestError("FCM không hội tụ về kết quả hợp lệ trên dữ liệu này.", 422)
+                try:
+                    features = StandardScaler().fit_transform(
+                        np.log1p(frame[["Recency", "Frequency", "Monetary"]])
+                    )
+                    if automatic:
+                        count, elbow_results, model = find_fcm_elbow(features, k_min=2, k_max=15, m=2)
+                    else:
+                        count = int(frame["Segment"].nunique())
+                        model = FCM(count, m=1.5).fit(features)
+                    if (not np.isfinite(model.U).all()
+                            or not np.isfinite(model.V).all()
+                            or not np.isfinite(np.sum(
+                                model.U ** model.m * cdist(features, model.V, metric="sqeuclidean")
+                            ))):
+                        raise ValueError("Kết quả FCM không hữu hạn.")
+                except (ValueError, FloatingPointError, OverflowError) as error:
+                    message = (f"Không thể phân cụm tự động: {error}" if automatic else
+                               "Không thể tính kết quả FCM hợp lệ trên dữ liệu này.")
+                    raise RequestError(message, 422) from error
                 result = frame.copy()
                 result["FCM_Label"] = model.predict(model.U)
-                self.tables["clustered"] = result
-                self.cluster_count = int(count)
+                self.tables[table] = result
+                if automatic:
+                    self.auto_cluster_count = int(count)
+                    self.elbow = {
+                        "kValues": elbow_results["k"].tolist(),
+                        "objectives": elbow_results["FCM objective (J_m)"].tolist(),
+                        "warning": None,
+                    }
+                else:
+                    self.cluster_count = int(count)
             return self.metadata()
         raise RequestError("Thao tác không hợp lệ.")
 

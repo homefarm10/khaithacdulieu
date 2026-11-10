@@ -87,17 +87,32 @@ async function connect(url) {
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}` });
     await waitFor(`document.querySelectorAll('#table-body tr').length === 50 && ${idle}`);
     assert.equal(await evaluate("document.querySelectorAll('#table-head th').length"), 9);
+    assert.equal(await evaluate("document.getElementById('auto-cluster-button').hidden"), true);
     await evaluate("document.getElementById('next').click()");
     await waitFor(`document.getElementById('page-input').value === '2' && ${idle}`);
     assert.equal(await evaluate("document.querySelector('#table-body td').textContent"), '51');
     await evaluate("document.getElementById('process-button').click()");
     await waitFor(`document.querySelector('.tab.active').dataset.table === 'processed' && ${idle}`);
     assert.equal(await evaluate("document.querySelectorAll('#table-head th').length"), 10);
+    assert.equal(await evaluate("document.getElementById('auto-cluster-button').hidden"), false);
+    assert.equal(await evaluate("document.getElementById('auto-cluster-button').disabled"), false);
     await evaluate("document.getElementById('cluster-button').click()");
     await waitFor(`document.querySelector('.tab.active').dataset.table === 'clustered' && ${idle}`);
     assert.equal(await evaluate("document.querySelector('#table-head th:last-child').textContent"), 'FCM_Label');
     assert.equal(await evaluate("document.querySelectorAll('.label-cell').length"), 50);
-    for (const table of ['raw', 'processed', 'clustered']) {
+    assert.match(await evaluate("document.getElementById('note-text').textContent"), /m = 1\.5\./);
+    await evaluate("document.getElementById('auto-cluster-button').click()");
+    assert.equal(await evaluate("document.getElementById('auto-cluster-button').disabled && document.getElementById('cluster-button').disabled && document.getElementById('process-button').disabled"), true);
+    await waitFor(`document.querySelector('.tab.active').dataset.table === 'auto_clustered' && ${idle}`);
+    assert.equal(await evaluate("document.querySelector('#table-head th:last-child').textContent"), 'FCM_Label');
+    assert.equal(await evaluate("document.querySelectorAll('.label-cell').length"), 50);
+    assert.match(await evaluate("document.getElementById('note-text').textContent"), /Số cụm Elbow đã chọn: \d+/);
+    assert.match(await evaluate("document.getElementById('note-text').textContent"), /m = 2\./);
+    assert.equal(await evaluate("document.querySelector('.step.current').dataset.step"), 'clustered');
+    await evaluate("document.getElementById('next').click()");
+    await waitFor(`document.getElementById('page-input').value === '2' && ${idle}`);
+    assert.equal(await evaluate("document.querySelector('#table-body td').textContent"), '51');
+    for (const table of ['raw', 'processed', 'clustered', 'auto_clustered']) {
       await evaluate(`document.querySelector('[data-table="${table}"]').click()`);
       await waitFor(`document.querySelector('.tab.active').dataset.table === '${table}' && ${idle}`);
     }
@@ -110,9 +125,10 @@ async function connect(url) {
     await screenshot('desktop.png');
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     assert.ok(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Trang mobile không được tràn ngang.');
+    assert.ok(await evaluate("[...document.querySelectorAll('.tab, .actions button')].every(element => { const rect = element.getBoundingClientRect(); return rect.left >= 0 && rect.right <= window.innerWidth; })"), 'Các nút và tab phải nằm trong chiều rộng mobile.');
     await screenshot('mobile.png');
     assert.deepEqual(cdp.errors, [], 'Không có lỗi JavaScript trên trình duyệt.');
-    console.log('PASS: Browser desktop/mobile, phân trang, xử lý RFM, FCM và chuyển ba bảng. Ảnh kiểm tra: .preview/');
+    console.log('PASS: Browser desktop/mobile, phân trang, xử lý RFM, FCM, Elbow + FCM và chuyển bốn bảng. Ảnh kiểm tra: .preview/');
   } finally {
     if (cdp) cdp.close();
     if (browserConnection) {

@@ -2,8 +2,9 @@ const $ = (id) => document.getElementById(id);
 const format = new Intl.NumberFormat('vi-VN');
 const views = {
   raw: { title: 'Dữ liệu giao dịch', kicker: 'DỮ LIỆU ĐẦU VÀO', description: 'Toàn bộ dữ liệu ban đầu, giữ nguyên các cột và giá trị từ file CSV.', note: 'Bắt đầu với dữ liệu gốc. Nhấn “Phân cụm khách hàng” để làm sạch và tính các chỉ số RFM.' },
-  processed: { title: 'Hồ sơ RFM khách hàng', kicker: 'DỮ LIỆU SAU XỬ LÝ', description: 'Mỗi dòng là một khách hàng với chỉ số RFM, điểm số và nhóm Segment.', note: 'Segment được gán theo quy tắc RFM. Nhấn “Phân cụm bằng FCM” để tạo nhãn cụm cho từng khách hàng.' },
+  processed: { title: 'Hồ sơ RFM khách hàng', kicker: 'DỮ LIỆU SAU XỬ LÝ', description: 'Mỗi dòng là một khách hàng với chỉ số RFM, điểm số và nhóm Segment.', note: 'Segment được gán theo quy tắc RFM. Chọn “Phân cụm bằng FCM” để dùng số nhóm Segment, hoặc “Phân cụm tự động” để Elbow chọn số cụm cho FCM.' },
   clustered: { title: 'Kết quả phân cụm FCM', kicker: 'PHÂN CỤM HOÀN TẤT', description: 'Bảng RFM được bổ sung cột FCM_Label từ kết quả phân cụm.', note: 'FCM_Label là nhãn số bắt đầu từ 0 do FCM trả về. Segment là nhóm theo quy tắc RFM, được giữ nguyên.' },
+  auto_clustered: { title: 'Kết quả phân cụm tự động', kicker: 'ELBOW + FCM HOÀN TẤT', description: 'Bảng khách hàng với nhãn FCM_Label, sử dụng số cụm được chọn tự động bằng Elbow.', note: 'FCM_Label là nhãn số bắt đầu từ 0 do FCM trả về. Segment là nhóm theo quy tắc RFM, được giữ nguyên.' },
 };
 let current = 'raw';
 let page = 1;
@@ -27,6 +28,8 @@ function controls() {
   $('process-button').disabled = busy;
   $('cluster-button').hidden = !available.includes('processed');
   $('cluster-button').disabled = busy || !available.includes('processed');
+  $('auto-cluster-button').hidden = !available.includes('processed');
+  $('auto-cluster-button').disabled = busy || !available.includes('processed');
   document.querySelectorAll('[data-table]').forEach((button) => {
     button.disabled = busy || (button.dataset.table !== 'raw' && !available.includes(button.dataset.table));
     const active = button.dataset.table === current;
@@ -36,8 +39,10 @@ function controls() {
   });
   document.querySelectorAll('[data-step]').forEach((step) => {
     const name = step.dataset.step;
-    step.classList.toggle('current', name === current);
-    step.querySelector('.step-state').textContent = name === current ? 'Đang xem' : available.includes(name) ? 'Hoàn tất' : 'Chưa chạy';
+    const active = name === current || (name === 'clustered' && current === 'auto_clustered');
+    const complete = available.includes(name) || (name === 'clustered' && available.includes('auto_clustered'));
+    step.classList.toggle('current', active);
+    step.querySelector('.step-state').textContent = active ? 'Đang xem' : complete ? 'Hoàn tất' : 'Chưa chạy';
   });
   $('previous').disabled = busy || page <= 1;
   $('next').disabled = busy || page >= totalPages;
@@ -83,6 +88,10 @@ function render(data) {
   $('table-kicker').textContent = view.kicker;
   $('table-description').textContent = view.description;
   $('note-text').textContent = view.note + (current === 'clustered' ? ` Số cụm: ${data.clusterCount}; m = 1.5.` : '');
+  if (current === 'auto_clustered') {
+    $('note-text').textContent += ` Số cụm Elbow đã chọn: ${data.autoClusterCount}; m = 2.`;
+    if (data.elbow?.warning) $('note-text').textContent += ` ${data.elbow.warning}`;
+  }
   $('table-head').replaceChildren();
   $('table-body').replaceChildren();
   const header = document.createElement('tr');
@@ -138,8 +147,16 @@ function clusterData() {
     await fetchTable('clustered', 1);
   }, 'Đang chuẩn hóa RFM và phân cụm FCM. Vui lòng chờ…', clusterData);
 }
+function autoClusterData() {
+  return run(async () => {
+    const meta = await api('/api/cluster/auto', 'POST');
+    available = meta.available;
+    await fetchTable('auto_clustered', 1);
+  }, 'Đang dùng Elbow tìm số cụm và phân cụm FCM. Vui lòng chờ…', autoClusterData);
+}
 $('process-button').addEventListener('click', processData);
 $('cluster-button').addEventListener('click', clusterData);
+$('auto-cluster-button').addEventListener('click', autoClusterData);
 $('retry-button').addEventListener('click', () => retryAction?.());
 document.querySelectorAll('[data-table]').forEach((button) => button.addEventListener('click', () => load(button.dataset.table)));
 $('previous').addEventListener('click', () => load(current, page - 1));

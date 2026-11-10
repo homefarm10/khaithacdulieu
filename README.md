@@ -31,17 +31,27 @@ Nếu PowerShell chặn `npm.ps1` do Execution Policy, dùng `npm.cmd install`, 
 
 1. Trang đầu hiển thị 8 cột gốc từ `data.csv`. Mỗi trang có tối đa 50 dòng; dùng nút mũi tên hoặc nhập số trang rồi Enter để di chuyển.
 2. Nhấn **Phân cụm khách hàng** để làm sạch giao dịch, tính RFM và xem bảng theo khách hàng.
-3. Nhấn **Phân cụm bằng FCM** để thêm cột `FCM_Label`. Có thể chuyển qua lại ba bảng bằng thanh chọn.
+3. Chọn **Phân cụm bằng FCM** để dùng số nhóm Segment, hoặc nút **Phân cụm tự động** bên cạnh để Elbow tìm số cụm rồi chạy FCM. Cả hai đều hiển thị bảng khách hàng kèm cột `FCM_Label`.
+4. Tab **Kết quả tự động** hiển thị kết quả riêng và số cụm Elbow đã chọn bên dưới bảng. Có thể chuyển qua lại bốn bảng bằng thanh chọn; kết quả hai cách phân cụm được lưu riêng.
 
 `Segment` là nhóm theo quy tắc RFM. `FCM_Label` là nhãn nguyên từ **0**, lấy trực tiếp từ `FCM.predict()`, không đổi tên theo Segment. FCM dùng `log1p` và `StandardScaler` trên Recency/Frequency/Monetary, `m=1.5`, số cụm bằng số Segment khác nhau, seed 42, tối đa 1000 vòng lặp và epsilon 1e-5.
+
+**Phân cụm tự động** dùng cùng dữ liệu chuẩn hóa, với `m=2`, seed 42, tối đa 1000 vòng và epsilon 1e-5. Hàm `find_fcm_elbow(data, k_min=2, k_max=15, m=2, max_iters=1000, eps=1e-5)` trong `Elbow.py` thử k từ 2 đến `min(15, số khách hàng − 1, số điểm RFM khác nhau)`. Hàm gọi trực tiếp `FCM(...).fit(data)`, cập nhật lại tâm theo ma trận thành viên cuối rồi tính `Jm = Σ Uᵢⱼᵐ × ‖xᵢ − vⱼ‖²`. Sau khi chuẩn hóa hai trục về [0, 1], chọn điểm nội bộ có khoảng cách tuyệt đối lớn nhất tới đường nối hai đầu; khi hòa chọn k nhỏ hơn. Đây là lựa chọn theo heuristic Elbow, không đảm bảo một số cụm tối ưu duy nhất cho mọi dữ liệu.
+
+Hàm trả `(best_k, results, model)`: `results` là DataFrame gồm các cột `k`, `FCM objective (J_m)`, `Elbow distance`; `model` là mô hình FCM đã fit tại k được chọn, được tái sử dụng để gán nhãn. Không tạo lớp kế thừa hoặc lớp kết quả; `FCM.py` và `SSFCM.py` được giữ nguyên. Module không vẽ biểu đồ hoặc chạy phân cụm khi import.
+
+`Elbow.py` chỉ định nghĩa hàm; không có phần chạy thử, in bảng hoặc vẽ biểu đồ. Bảng đánh giá được trả về để backend sử dụng nội bộ; giao diện chỉ hiển thị bảng khách hàng phân cụm và số cụm đã chọn.
+
+Elbow cần ít nhất ba giá trị k hợp lệ (ví dụ 2, 3, 4). Nếu dữ liệu quá ít hoặc quá ít điểm khác nhau, đường cong phẳng/gần thẳng (khoảng cách lớn nhất không quá `1e-6`), hoặc FCM lỗi số học/sinh kết quả không hữu hạn, ứng dụng báo HTTP 422 kèm lý do và không lưu kết quả dở dang. Không tự chọn 1 cụm thay thế.
 
 Ứng dụng dùng cố định `data.csv` cạnh `server.js`. Bảng gốc giữ giá trị dạng chuỗi, kể cả ô trống và mã sản phẩm. Kết quả lưu trong bộ nhớ tiến trình Python; khởi động lại server hoặc Python sẽ đặt lại phiên. Nhấn lại nút đã chạy sẽ dùng kết quả có sẵn. Web không ghi đè `rfm_data.csv`; gọi `xulydulieu(path)` từ code Python cũ vẫn ghi file như trước.
 
 ## API và cấu trúc
 
-- `GET /api/table?table=raw|processed|clustered&page=1`: trả `columns`, `rows` (mảng giá trị theo thứ tự cột), `total`, `page`, `pageSize=50`, `totalPages` và metadata `available`, `counts`, `clusterCount`.
+- `GET /api/table?table=raw|processed|clustered|auto_clustered&page=1`: trả `columns`, `rows` (mảng giá trị theo thứ tự cột), `total`, `page`, `pageSize=50`, `totalPages` và metadata `available`, `counts`, `clusterCount`, `autoClusterCount`, `elbow`.
 - `POST /api/process`: tính bảng RFM, trả metadata.
 - `POST /api/cluster`: tính FCM, trả metadata; trả HTTP 409 nếu chưa xử lý RFM.
+- `POST /api/cluster/auto`: chạy Elbow + FCM, trả metadata. `autoClusterCount` là số cụm đã chọn; `elbow` gồm `kValues`, `objectives`, `warning` (luôn null khi thành công). `autoClusterCount` và `elbow` là null trước khi chạy tự động. Trả HTTP 409 nếu chưa xử lý RFM, HTTP 422 kèm lý do nếu không tìm được Elbow hoặc tính toán lỗi; không lưu kết quả dở dang.
 
 Node.js gọi `worker.py` bằng `spawn` không qua shell. Giao tiếp JSON theo dòng trên stdout; log Python đi ra stderr. Chỉ một yêu cầu Python chạy tại một thời điểm; yêu cầu trùng lúc trả HTTP 409. Mỗi yêu cầu có giới hạn 5 phút; quá hạn sẽ dừng worker và đặt lại phiên. Các file Python phân tích sẵn có không cần chạy thủ công trước khi mở web.
 
@@ -51,7 +61,7 @@ Node.js gọi `worker.py` bằng `spawn` không qua shell. Giao tiếp JSON theo
 npm test
 ```
 
-Kiểm thử API, phân trang, luồng RFM/FCM so với thuật toán trực tiếp, tác vụ đồng thời, thiếu file/Python/thư viện và worker dừng bất ngờ. Để kiểm tra bằng dữ liệu thật trong dự án:
+Kiểm thử API, phân trang, luồng RFM/FCM và Elbow, trường hợp dữ liệu nhỏ/trùng nhau, kết quả lưu riêng, tác vụ đồng thời, thiếu file/Python/thư viện và worker dừng bất ngờ. Để kiểm tra bằng dữ liệu thật trong dự án:
 
 ```powershell
 node tests/verify-real-data.js

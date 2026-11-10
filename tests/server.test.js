@@ -1,6 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
 const { createApp, PythonBridge } = require('../server');
 
 async function start(t, options) {
@@ -32,6 +34,8 @@ test('static interface and API validation', async (t) => {
 test('wrong sequence, missing file, retry, concurrent request and worker recovery', async (t) => {
   const { request, bridge } = await start(t, { dataPath: path.join(__dirname, 'missing.csv') });
   assert.equal((await request('/api/cluster', 'POST')).status, 409);
+  assert.equal((await request('/api/cluster/auto', 'POST')).status, 409);
+  assert.equal((await request('/api/table?table=auto_clustered')).status, 409);
   assert.equal((await request('/api/table')).status, 500);
   assert.equal((await request('/api/table')).status, 500);
   // Occupied bridge must reject another task immediately, without queuing it.
@@ -42,6 +46,69 @@ test('wrong sequence, missing file, retry, concurrent request and worker recover
   bridge.child.kill();
   await assert.rejects(interrupted, /đã dừng|Mất kết nối/);
   assert.equal((await request('/api/cluster', 'POST')).status, 409);
+});
+
+test('automatic clustering API preserves customer data and both cached results', async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'customer-lab-auto-'));
+  const dataPath = path.join(directory, 'data.csv');
+  t.after(() => { fs.unlinkSync(dataPath); fs.rmdirSync(directory); });
+  const lines = ['Invoice,StockCode,Description,Quantity,InvoiceDate,Price,Customer ID,Country'];
+  for (let i = 0; i < 60; i++) {
+    lines.push(`I${i},001A,Product,${1 + i % 9},2011-${String(1 + i % 12).padStart(2, '0')}-01 10:00,${1.25 + i},${12000 + i},UK`);
+  }
+  fs.writeFileSync(dataPath, lines.join('\n'));
+  const { request } = await start(t, { dataPath });
+  assert.equal((await request('/api/process', 'POST')).status, 200);
+  const processed = await request('/api/table?table=processed');
+  const automatic = await request('/api/cluster/auto', 'POST');
+  assert.equal(automatic.status, 200);
+  assert.ok(automatic.body.autoClusterCount > 2 && automatic.body.autoClusterCount < 15);
+  assert.equal(automatic.body.clusterCount, null);
+  assert.deepEqual(automatic.body.elbow.kValues, Array.from({ length: 14 }, (_, i) => i + 2));
+  assert.equal(automatic.body.elbow.warning, null);
+  assert.ok(automatic.body.elbow.objectives.every(Number.isFinite));
+  const first = await request('/api/table?table=auto_clustered');
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.body.columns, [...processed.body.columns, 'FCM_Label']);
+  assert.deepEqual(first.body.rows.map((row) => row.slice(0, -1)), processed.body.rows);
+  const second = await request('/api/table?table=auto_clustered&page=2');
+  assert.equal(second.status, 200);
+  assert.equal(first.body.rows.length + second.body.rows.length, 60);
+  for (const row of [...first.body.rows, ...second.body.rows]) {
+    assert.ok(Number.isInteger(row.at(-1)) && row.at(-1) >= 0 && row.at(-1) < automatic.body.autoClusterCount);
+  }
+  assert.equal((await request('/api/cluster', 'POST')).status, 200);
+  const fixed = await request('/api/table?table=clustered');
+  assert.equal(fixed.status, 200);
+  const again = await request('/api/cluster/auto', 'POST');
+  assert.equal(again.status, 200);
+  assert.deepEqual(again.body.elbow, automatic.body.elbow);
+  assert.deepEqual((await request('/api/table?table=auto_clustered')).body.rows, first.body.rows);
+  assert.deepEqual((await request('/api/table?table=clustered')).body.rows, fixed.body.rows);
+  assert.deepEqual((await request('/api/table?table=processed')).body.rows, processed.body.rows);
+});
+
+test('insufficient Elbow candidates return HTTP 422 with a reason and no partial result', async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'customer-lab-small-'));
+  const dataPath = path.join(directory, 'data.csv');
+  t.after(() => { fs.unlinkSync(dataPath); fs.rmdirSync(directory); });
+  fs.writeFileSync(dataPath, [
+    'Invoice,StockCode,Description,Quantity,InvoiceDate,Price,Customer ID,Country',
+    'I1,001A,Product,1,2011-01-01 10:00,1,12001,UK',
+    'I2,001A,Product,2,2011-02-01 10:00,2,12002,UK',
+    'I3,001A,Product,3,2011-03-01 10:00,3,12003,UK',
+  ].join('\n'));
+  const { request } = await start(t, { dataPath });
+  assert.equal((await request('/api/process', 'POST')).status, 200);
+  const result = await request('/api/cluster/auto', 'POST');
+  assert.equal(result.status, 422);
+  assert.match(result.body.error, /3 valid k values/);
+  assert.equal((await request('/api/table?table=auto_clustered')).status, 409);
+  const processed = await request('/api/table?table=processed');
+  assert.equal(processed.status, 200);
+  assert.equal(processed.body.total, 3);
+  assert.equal(processed.body.autoClusterCount, null);
+  assert.equal(processed.body.elbow, null);
 });
 
 test('missing Python executable returns actionable error', async (t) => {

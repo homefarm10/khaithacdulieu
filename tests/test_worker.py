@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -14,6 +15,7 @@ from sklearn.preprocessing import StandardScaler
 from worker import DataService, RequestError
 from xulydl import xulydulieu
 from FCM import FCM
+from Elbow import find_fcm_elbow
 
 
 class WorkerTest(unittest.TestCase):
@@ -76,6 +78,82 @@ class WorkerTest(unittest.TestCase):
         with self.assertRaises(RequestError) as error:
             service.handle({"action": "cluster"})
         self.assertEqual(error.exception.status, 409)
+        with self.assertRaises(RequestError) as error:
+            service.handle({"action": "cluster_auto"})
+        self.assertEqual(error.exception.status, 409)
+
+    def test_auto_clustering_pagination_and_independent_cache(self):
+        service = DataService(self.path)
+        with contextlib.redirect_stdout(io.StringIO()):
+            service.handle({"action": "process"})
+        frame = service.tables["processed"].copy()
+        features = StandardScaler().fit_transform(np.log1p(frame[["Recency", "Frequency", "Monetary"]]))
+        expected_k, expected_results, expected_model = find_fcm_elbow(features)
+        with patch("worker.find_fcm_elbow", wraps=find_fcm_elbow) as find:
+            meta = service.handle({"action": "cluster_auto"})
+            cached = service.tables["auto_clustered"]
+            service.handle({"action": "cluster"})
+            original = service.tables["clustered"].copy()
+            service.handle({"action": "cluster_auto"})
+            self.assertEqual(find.call_count, 1)
+            self.assertIs(service.tables["auto_clustered"], cached)
+        self.assertEqual(meta["autoClusterCount"], expected_k)
+        self.assertEqual(meta["elbow"]["kValues"], list(range(2, 16)))
+        self.assertEqual(meta["elbow"]["objectives"], expected_results["FCM objective (J_m)"].tolist())
+        self.assertIsNone(meta["elbow"]["warning"])
+        self.assertIsNone(meta["clusterCount"])
+        np.testing.assert_array_equal(cached.FCM_Label, expected_model.predict(expected_model.U))
+        pd.testing.assert_frame_equal(cached.drop(columns="FCM_Label"), frame)
+        pd.testing.assert_frame_equal(service.tables["processed"], frame)
+        pd.testing.assert_frame_equal(service.tables["clustered"], original)
+        rows = []
+        for page in (1, 2, 3):
+            result = service.handle({"action": "table", "table": "auto_clustered", "page": page})
+            rows.extend(result["rows"])
+            self.assertEqual(result["autoClusterCount"], meta["autoClusterCount"])
+            self.assertEqual(result["elbow"], meta["elbow"])
+        self.assertEqual(len(rows), 120)
+        self.assertTrue(all(0 <= row[-1] < meta["autoClusterCount"] for row in rows))
+
+    def test_failed_auto_clustering_does_not_publish_partial_result(self):
+        service = DataService(self.path)
+        with contextlib.redirect_stdout(io.StringIO()):
+            service.handle({"action": "process"})
+        for failure in (ValueError("invalid"), FloatingPointError("invalid")):
+            with patch("worker.find_fcm_elbow", side_effect=failure):
+                with self.assertRaises(RequestError) as error:
+                    service.handle({"action": "cluster_auto"})
+            self.assertEqual(error.exception.status, 422)
+            self.assertIn("invalid", str(error.exception))
+            self.assertNotIn("auto_clustered", service.tables)
+            self.assertIsNone(service.auto_cluster_count)
+            self.assertIsNone(service.elbow)
+        with patch("worker.find_fcm_elbow") as find:
+            model = FCM(2, m=2)
+            model.U = np.full((120, 2), .5)
+            model.V = np.full((2, 3), np.nan)
+            find.return_value = (2, pd.DataFrame(), model)
+            with self.assertRaises(RequestError) as error:
+                service.handle({"action": "cluster_auto"})
+            self.assertEqual(error.exception.status, 422)
+            self.assertNotIn("auto_clustered", service.tables)
+        service.handle({"action": "cluster_auto"})
+        self.assertIn("auto_clustered", service.tables)
+
+    def test_insufficient_data_returns_reason_and_preserves_processed(self):
+        service = DataService(self.path)
+        with contextlib.redirect_stdout(io.StringIO()):
+            service.handle({"action": "process"})
+        frame = service.tables["processed"].iloc[:3].copy()
+        service.tables["processed"] = frame
+        with self.assertRaises(RequestError) as error:
+            service.handle({"action": "cluster_auto"})
+        self.assertEqual(error.exception.status, 422)
+        self.assertIn("3 valid k values", str(error.exception))
+        pd.testing.assert_frame_equal(service.tables["processed"], frame)
+        self.assertNotIn("auto_clustered", service.tables)
+        self.assertIsNone(service.auto_cluster_count)
+        self.assertIsNone(service.elbow)
 
     def test_protocol_and_missing_dependencies(self):
         worker = Path(__file__).resolve().parents[1] / "worker.py"

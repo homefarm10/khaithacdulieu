@@ -28,13 +28,14 @@
     <section class="workspace" aria-label="Bảng dữ liệu khách hàng">
       <div class="workspace-heading">
         <div><p class="eyebrow" id="table-kicker">DỮ LIỆU ĐẦU VÀO</p><h2 id="table-title">Dữ liệu giao dịch</h2><p id="table-description">Toàn bộ dữ liệu ban đầu, giữ nguyên các cột và giá trị từ file CSV.</p></div>
-        <div class="actions"><button class="button secondary" id="process-button" disabled>Phân cụm khách hàng <span aria-hidden="true">→</span></button><button class="button primary" id="cluster-button" hidden disabled>Phân cụm bằng FCM <span aria-hidden="true">→</span></button></div>
+        <div class="actions"><button class="button secondary" id="process-button" disabled>Phân cụm khách hàng <span aria-hidden="true">→</span></button><button class="button primary" id="cluster-button" hidden disabled>Phân cụm bằng FCM <span aria-hidden="true">→</span></button><button class="button primary" id="auto-cluster-button" hidden disabled>Phân cụm tự động <span aria-hidden="true">→</span></button></div>
       </div>
       <div class="table-toolbar">
         <nav class="tabs" aria-label="Chọn bảng dữ liệu">
           <button class="tab active" data-table="raw" aria-current="page">Dữ liệu gốc</button>
           <button class="tab" data-table="processed" disabled>Sau xử lý</button>
           <button class="tab" data-table="clustered" disabled>Kết quả FCM</button>
+          <button class="tab" data-table="auto_clustered" disabled>Kết quả tự động</button>
         </nav>
         <span class="row-count" id="row-count">Đang đọc dữ liệu…</span>
       </div>
