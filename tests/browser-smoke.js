@@ -81,7 +81,7 @@ async function connect(url) {
         if (await evaluate(expression)) return;
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
-      const state = await evaluate("({ status: document.getElementById('status-text')?.textContent, error: document.getElementById('error-text')?.textContent, note: document.getElementById('note-text')?.textContent, requests: window.fcmRequests })");
+      const state = await evaluate("({ status: document.getElementById('status-text')?.textContent, error: document.getElementById('error-text')?.textContent, ssError: document.getElementById('ss-error')?.textContent, note: document.getElementById('note-text')?.textContent, requests: window.fcmRequests, ssRequests: window.ssRequests })");
       throw new Error(`UI wait timed out: ${expression}. ${JSON.stringify(state)}`);
     }
     const idle = "document.getElementById('status').hidden && document.getElementById('error').hidden";
@@ -89,6 +89,7 @@ async function connect(url) {
     await waitFor(`document.querySelectorAll('#table-body tr').length === 50 && ${idle}`);
     assert.equal(await evaluate("document.querySelectorAll('#table-head th').length"), 9);
     assert.equal(await evaluate("document.getElementById('auto-cluster-button').hidden"), true);
+    assert.equal(await evaluate("document.getElementById('ss-cluster-button').hidden"), true);
     await evaluate("document.getElementById('next').click()");
     await waitFor(`document.getElementById('page-input').value === '2' && ${idle}`);
     assert.equal(await evaluate("document.querySelector('#table-body td').textContent"), '51');
@@ -97,7 +98,9 @@ async function connect(url) {
     assert.equal(await evaluate("document.querySelectorAll('#table-head th').length"), 10);
     assert.equal(await evaluate("document.getElementById('auto-cluster-button').hidden"), false);
     assert.equal(await evaluate("document.getElementById('auto-cluster-button').disabled"), false);
-    await evaluate(`window.fcmRequests = []; const originalFetch = window.fetch; window.fetch = (...args) => { if (args[0] === '/api/cluster') window.fcmRequests.push(JSON.parse(args[1].body)); return originalFetch(...args); };`);
+    assert.equal(await evaluate("document.getElementById('ss-cluster-button').hidden"), false);
+    assert.equal(await evaluate("document.getElementById('cluster-button').nextElementSibling.id"), 'ss-cluster-button');
+    await evaluate(`window.fcmRequests = []; window.ssRequests = []; const originalFetch = window.fetch; window.fetch = (...args) => { if (args[0] === '/api/cluster') window.fcmRequests.push(JSON.parse(args[1].body)); if (args[0] === '/api/cluster/ss') window.ssRequests.push(JSON.parse(args[1].body)); return originalFetch(...args); };`);
     assert.equal(await evaluate("document.getElementById('cluster-options').hidden"), true);
     await evaluate("document.getElementById('cluster-button').click()");
     assert.equal(await evaluate("document.getElementById('cluster-options').hidden"), false);
@@ -188,8 +191,106 @@ async function connect(url) {
     await waitFor(`document.querySelector('.tab.active').dataset.table === 'clustered' && /Số cụm: 3;/.test(document.getElementById('note-text').textContent) && ${idle}`);
     assert.ok(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Kết quả tùy chỉnh mobile không được tràn ngang.');
     await screenshot('mobile.png');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1050, deviceScaleFactor: 1, mobile: false });
+    await evaluate("document.getElementById('ss-cluster-button').click()");
+    assert.equal(await evaluate("document.getElementById('ss-options').hidden"), false);
+    assert.equal(await evaluate("document.getElementById('cluster-options').hidden"), true);
+    for (const count of ['', '1', '2.5', '9007199254740991']) {
+      await evaluate(`document.getElementById('ss-cluster-count').value = ${JSON.stringify(count)}; document.getElementById('ss-count-form').requestSubmit()`);
+      assert.equal(await evaluate("document.getElementById('ss-error').hidden"), false);
+      assert.equal(await evaluate("document.getElementById('ss-names-form').hidden"), true);
+    }
+    await evaluate("document.getElementById('ss-cluster-count').value = '3'; document.getElementById('ss-count-form').requestSubmit()");
+    assert.equal(await evaluate("document.querySelectorAll('#ss-name-inputs input').length"), 3);
+    await evaluate("document.getElementById('ss-names-form').requestSubmit()");
+    assert.match(await evaluate("document.getElementById('ss-error').textContent"), /nhập đủ tên/);
+    await evaluate("document.getElementById('ss-name-0').value = 'A'; document.getElementById('ss-name-1').value = ' a '; document.getElementById('ss-name-2').value = 'C'; document.getElementById('ss-names-form').requestSubmit()");
+    assert.match(await evaluate("document.getElementById('ss-error').textContent"), /trùng nhau/);
+    await evaluate("document.getElementById('ss-name-0').value = ' Tiềm năng '; document.getElementById('ss-name-1').value = 'Trung thành'; document.getElementById('ss-name-2').value = 'Khách mới'; document.getElementById('ss-names-form').requestSubmit()");
+    await waitFor(`document.querySelectorAll('.ss-label-select').length === 50 && ${idle}`);
+    assert.equal(await evaluate("document.getElementById('ss-names-form').hidden && document.getElementById('ss-count-form').hidden"), true);
+    assert.equal(await evaluate("document.querySelectorAll('[data-table]').length"), 4);
+    assert.equal(await evaluate("document.getElementById('ss-options').textContent.includes('Thiết lập lại')"), false);
+    assert.equal(await evaluate("[...document.querySelectorAll('#table-head th')].some(cell => cell.textContent === 'Segment')"), false);
+    assert.equal(await evaluate("document.querySelector('#table-head th:last-child').textContent"), 'Chọn nhãn bán giám sát');
+    assert.deepEqual(await evaluate("[...document.querySelector('.ss-label-select').options].map(option => option.textContent)"), ['Chưa gán nhãn', 'Tiềm năng', 'Trung thành', 'Khách mới']);
+    await evaluate("document.getElementById('ss-run-button').click()");
+    assert.match(await evaluate("document.getElementById('ss-error').textContent"), /Cần gán đầy đủ loại nhãn/);
+    assert.equal(await evaluate('window.ssRequests.length'), 0);
+    async function labelFirst(label) {
+      return evaluate(`(() => { const select = document.querySelector('.ss-label-select'); const id = select.dataset.customerId; select.value = ${JSON.stringify(String(label))}; select.dispatchEvent(new Event('change')); return Number(id); })()`);
+    }
+    const firstId = await labelFirst(0);
+    await evaluate("document.getElementById('next').click()");
+    await waitFor(`document.getElementById('page-input').value === '2' && ${idle}`);
+    const secondId = await labelFirst(1);
+    await evaluate("document.getElementById('next').click()");
+    await waitFor(`document.getElementById('page-input').value === '3' && ${idle}`);
+    const thirdId = await labelFirst(2);
+    assert.equal(await evaluate("document.querySelectorAll('#ss-label-counts li').length"), 3);
+    assert.ok(await evaluate("[...document.querySelectorAll('#ss-label-counts li')].every(item => item.textContent.endsWith('1 khách hàng'))"));
+    const pinned = await evaluate("document.querySelector('th.ss-label-column').getBoundingClientRect().right");
+    await evaluate("document.getElementById('table-region').scrollLeft = document.getElementById('table-region').scrollWidth");
+    assert.ok(Math.abs(await evaluate("document.querySelector('th.ss-label-column').getBoundingClientRect().right") - pinned) < 2, 'Cột nhãn phải cố định ở bên phải khi cuộn ngang.');
+    await evaluate("document.getElementById('ss-run-button').click()");
+    assert.equal(await evaluate("document.getElementById('ss-options-fields').disabled && [...document.querySelectorAll('.ss-label-select')].every(select => select.disabled)"), true);
+    await waitFor(`document.getElementById('table-title').textContent === 'Kết quả phân cụm SSFCM' && ${idle}`);
+    assert.equal(await evaluate("document.querySelector('#table-head th:nth-last-child(2)').textContent"), 'SSFCM_Label');
+    assert.equal(await evaluate("document.querySelector('#table-body tr .label-cell').textContent"), '2');
+    assert.equal(await evaluate("document.querySelector('.ss-label-select').value"), '2');
+    assert.match(await evaluate("document.getElementById('ss-legend-text').textContent"), /0: Tiềm năng; 1: Trung thành; 2: Khách mới/);
+    assert.deepEqual(await evaluate('window.ssRequests[0]'), { clusterCount: 3, clusterNames: ['Tiềm năng', 'Trung thành', 'Khách mới'], labels: [{ customerId: firstId, label: 0 }, { customerId: secondId, label: 1 }, { customerId: thirdId, label: 2 }] });
+    await screenshot('ssfcm-desktop.png');
+    // Switching modes must retain assignments and the successful result.
+    await evaluate("document.getElementById('cluster-button').click()");
+    await waitFor(`document.querySelectorAll('.ss-label-select').length === 0 && ${idle}`);
+    assert.equal(await evaluate("document.getElementById('ss-options').hidden"), true);
+    assert.equal(await evaluate("[...document.querySelectorAll('#table-head th')].some(cell => cell.textContent === 'Segment')"), true);
+    await evaluate("document.getElementById('ss-cluster-button').click()");
+    await waitFor(`document.getElementById('table-title').textContent === 'Kết quả phân cụm SSFCM' && ${idle}`);
+    assert.equal(await evaluate("document.getElementById('page-input').value"), '3');
+    assert.equal(await evaluate("document.querySelector('.ss-label-select').value"), '2');
+    await labelFirst(0);
+    assert.equal(await evaluate("[...document.querySelectorAll('#table-head th')].some(cell => cell.textContent === 'SSFCM_Label')"), false);
+    assert.equal(await evaluate("document.getElementById('ss-legend').hidden"), true);
+    await evaluate("document.getElementById('previous').click()");
+    await waitFor(`document.getElementById('page-input').value === '2' && ${idle}`);
+    assert.equal(await evaluate("document.querySelector('.ss-label-select').value"), '1');
+    await evaluate("document.getElementById('previous').click()");
+    await waitFor(`document.getElementById('page-input').value === '1' && ${idle}`);
+    assert.equal(await evaluate("document.querySelector('.ss-label-select').value"), '0');
+    await evaluate("document.getElementById('ss-run-button').click()");
+    assert.match(await evaluate("document.getElementById('ss-error').textContent"), /Còn thiếu: Khách mới/);
+    assert.equal(await evaluate('window.ssRequests.length'), 1);
+    for (const target of [2, 3]) {
+      await evaluate("document.getElementById('next').click()");
+      await waitFor(`document.getElementById('page-input').value === '${target}' && ${idle}`);
+    }
+    await labelFirst(2);
+    await evaluate("document.getElementById('ss-run-button').click()");
+    await waitFor(`document.getElementById('table-title').textContent === 'Kết quả phân cụm SSFCM' && ${idle}`);
+    assert.equal(await evaluate('window.ssRequests.length'), 2);
+    await evaluate("document.getElementById('auto-cluster-button').click()");
+    assert.equal(await evaluate("document.getElementById('ss-options').hidden"), true);
+    await waitFor(`document.querySelector('.tab.active').dataset.table === 'auto_clustered' && ${idle}`);
+    await evaluate("document.getElementById('ss-cluster-button').click()");
+    await waitFor(`document.getElementById('table-title').textContent === 'Kết quả phân cụm SSFCM' && ${idle}`);
+    assert.equal(await evaluate("document.querySelector('.ss-label-select').value"), '2');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'SSFCM mobile không được tràn ngang.');
+    assert.ok(await evaluate("[...document.querySelectorAll('.actions button, #ss-run-button')].every(element => { const rect = element.getBoundingClientRect(); return rect.left >= 0 && rect.right <= window.innerWidth; })"));
+    await evaluate("document.getElementById('table-region').scrollLeft = document.getElementById('table-region').scrollWidth; document.getElementById('ss-options').scrollIntoView({ block: 'start' })");
+    assert.ok(await evaluate("(() => { const rect = document.querySelector('td.ss-label-column').getBoundingClientRect(); return rect.left >= 0 && rect.right <= window.innerWidth; })()"));
+    await screenshot('ssfcm-mobile.png');
+    await cdp.send('Page.reload');
+    await waitFor(`document.querySelectorAll('#table-body tr').length === 50 && document.querySelector('.tab.active').dataset.table === 'raw' && ${idle}`);
+    await evaluate("document.getElementById('process-button').click()");
+    await waitFor(`document.querySelector('.tab.active').dataset.table === 'processed' && ${idle}`);
+    await evaluate("document.getElementById('ss-cluster-button').click()");
+    assert.equal(await evaluate("document.getElementById('ss-count-form').hidden"), false);
+    assert.equal(await evaluate("document.getElementById('ss-cluster-count').value"), '');
     assert.deepEqual(cdp.errors, [], 'Không có lỗi JavaScript trên trình duyệt.');
-    console.log('PASS: Browser desktop/mobile, hai lựa chọn FCM, nhập liệu, bàn phím, đổi số cụm, giữ kết quả khi lỗi, phân trang, Elbow + FCM và chuyển bốn bảng. Ảnh kiểm tra: .preview/');
+    console.log('PASS: Desktop/mobile, FCM/Elbow, SSFCM đặt tên/gán nhãn nhiều trang, kiểm tra thiếu loại nhãn, giữ bản nháp khi chuyển chế độ, mã kết quả/chú thích và tải lại trang. Ảnh kiểm tra: .preview/');
   } finally {
     if (cdp) cdp.close();
     if (browserConnection) {

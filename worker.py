@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import traceback
+import unicodedata
 
 import numpy as np
 import pandas as pd
@@ -11,6 +12,7 @@ from sklearn.preprocessing import StandardScaler
 from scipy.spatial.distance import cdist
 
 from FCM import FCM
+from SSFCM import SSFCM
 from Elbow import find_fcm_elbow
 from xulydl import xulydulieu
 
@@ -28,6 +30,9 @@ class DataService:
         self.cluster_count = None
         self.auto_cluster_count = None
         self.elbow = None
+        self.rfm_cluster_limit = None
+        self.ss_cluster_count = None
+        self.ss_cluster_names = None
 
     def metadata(self):
         return {
@@ -36,13 +41,91 @@ class DataService:
             "clusterCount": self.cluster_count,
             "autoClusterCount": self.auto_cluster_count,
             "elbow": self.elbow,
+            "rfmClusterLimit": self.rfm_cluster_limit,
+            "ssClusterCount": self.ss_cluster_count,
+            "ssClusterNames": self.ss_cluster_names,
         }
+
+    def cluster_ss(self, request):
+        if "processed" not in self.tables:
+            raise RequestError("Hãy xử lý dữ liệu trước khi chạy SSFCM.", 409)
+        count = request.get("clusterCount")
+        names = request.get("clusterNames")
+        assignments = request.get("labels")
+        if type(count) is not int or not 2 <= count <= 9007199254740991:
+            raise RequestError("Số cụm phải là số nguyên từ 2 trở lên.")
+        if (not isinstance(names, list) or len(names) != count
+                or any(not isinstance(name, str) or not name.strip() for name in names)):
+            raise RequestError("Cần nhập đủ tên cho từng cụm.")
+        names = [name.strip() for name in names]
+        if len({unicodedata.normalize("NFC", name).lower() for name in names}) != count:
+            raise RequestError("Tên các cụm không được trùng nhau.")
+        if not isinstance(assignments, list):
+            raise RequestError("Danh sách nhãn bán giám sát không hợp lệ.")
+        frame = self.tables["processed"]
+        limit = min(len(frame), len(frame[["Recency", "Frequency", "Monetary"]].drop_duplicates()))
+        if count > limit:
+            raise RequestError(f"Dữ liệu chỉ hỗ trợ tối đa {limit} cụm SSFCM.", 422)
+        positions = {int(customer_id): index for index, customer_id in enumerate(frame["Customer ID"])}
+        labels = np.full(len(frame), -1, dtype=int)
+        seen = set()
+        for item in assignments:
+            if not isinstance(item, dict):
+                raise RequestError("Mỗi nhãn phải gồm customerId và label.")
+            customer_id, label = item.get("customerId"), item.get("label")
+            if (type(customer_id) is not int or abs(customer_id) > 9007199254740991
+                    or customer_id not in positions):
+                raise RequestError("Customer ID gán nhãn không tồn tại hoặc không hợp lệ.")
+            if customer_id in seen:
+                raise RequestError("Không được gán lặp Customer ID trong yêu cầu.")
+            if type(label) is not int or not 0 <= label < count:
+                raise RequestError("Mã nhãn bán giám sát không hợp lệ.")
+            seen.add(customer_id)
+            labels[positions[customer_id]] = label
+        used = set(labels[labels >= 0].tolist())
+        missing = [name for index, name in enumerate(names) if index not in used]
+        if missing:
+            raise RequestError("Cần gán đầy đủ loại nhãn. Còn thiếu: " + "; ".join(missing), 422)
+        known = labels >= 0
+        if known.all():
+            # No prediction is needed; the existing SSFCM centroid update is
+            # undefined when every membership is fixed by a supplied label.
+            predicted = labels.copy()
+        else:
+            try:
+                with np.errstate(divide="raise", invalid="raise", over="raise"):
+                    features = StandardScaler().fit_transform(
+                        np.log1p(frame[["Recency", "Frequency", "Monetary"]])
+                    )
+                    centers, membership, predicted, _ = SSFCM(
+                        count, m=2, max_iter=1000, eps=1e-5
+                    ).fit(features, labels)
+                centers, membership, predicted = map(np.asarray, (centers, membership, predicted))
+                if (centers.shape != (count, 3) or membership.shape != (len(frame), count)
+                        or predicted.shape != (len(frame),)
+                        or not np.isfinite(centers).all() or not np.isfinite(membership).all()
+                        or not np.isfinite(predicted).all()
+                        or not np.issubdtype(predicted.dtype, np.integer)
+                        or (predicted < 0).any() or (predicted >= count).any()
+                        or (membership < 0).any()
+                        or not np.allclose(membership.sum(axis=1), 1)
+                        or not np.array_equal(predicted, membership.argmax(axis=1))
+                        or not np.array_equal(predicted[known], labels[known])):
+                    raise ValueError("Tâm cụm, ma trận thành viên hoặc nhãn dự đoán không hợp lệ.")
+            except (ValueError, TypeError, FloatingPointError, OverflowError) as error:
+                raise RequestError("Không thể tính kết quả SSFCM hợp lệ trên dữ liệu này.", 422) from error
+        result = frame.drop(columns="Segment", errors="ignore").copy()
+        result["SSFCM_Label"] = predicted
+        self.tables["ss_clustered"] = result
+        self.ss_cluster_count = count
+        self.ss_cluster_names = names
+        return self.metadata()
 
     def handle(self, request):
         action = request.get("action")
         if action == "table":
             name = request.get("table", "raw")
-            if name not in ("raw", "processed", "clustered", "auto_clustered"):
+            if name not in ("raw", "processed", "clustered", "auto_clustered", "ss_clustered"):
                 raise RequestError("Bảng dữ liệu không hợp lệ.")
             page = request.get("page", 1)
             if type(page) is not int or page < 1:
@@ -72,7 +155,10 @@ class DataService:
                 if frame.empty:
                     raise RequestError("Không còn khách hàng hợp lệ sau khi làm sạch.", 422)
                 self.tables["processed"] = frame
+                self.rfm_cluster_limit = min(len(frame), len(frame[["Recency", "Frequency", "Monetary"]].drop_duplicates()))
             return self.metadata()
+        if action == "cluster_ss":
+            return self.cluster_ss(request)
         if action in ("cluster", "cluster_auto"):
             if "processed" not in self.tables:
                 raise RequestError("Hãy xử lý dữ liệu trước khi chạy FCM.", 409)

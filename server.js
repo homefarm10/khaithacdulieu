@@ -89,7 +89,7 @@ function createApp(options = {}) {
     if (typeof pageText !== 'string' || !/^[1-9]\d*$/.test(pageText) || !Number.isSafeInteger(Number(pageText))) {
       throw new ApiError('Số trang phải là số nguyên dương.', 400);
     }
-    if (!['raw', 'processed', 'clustered', 'auto_clustered'].includes(table)) throw new ApiError('Bảng dữ liệu không hợp lệ.', 400);
+    if (!['raw', 'processed', 'clustered', 'auto_clustered', 'ss_clustered'].includes(table)) throw new ApiError('Bảng dữ liệu không hợp lệ.', 400);
     res.json(await bridge.request({ action: 'table', table, page: Number(pageText) }));
   });
   app.post('/api/process', async (_req, res) => res.json(await bridge.request({ action: 'process' })));
@@ -105,10 +105,28 @@ function createApp(options = {}) {
     res.json(await bridge.request({ action: 'cluster', clusterCount }));
   });
   app.post('/api/cluster/auto', async (_req, res) => res.json(await bridge.request({ action: 'cluster_auto' })));
+  app.post('/api/cluster/ss', express.json({ strict: false, limit: '2mb' }), async (req, res) => {
+    const body = req.body;
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      throw new ApiError('Nội dung yêu cầu phải là đối tượng JSON.', 400);
+    }
+    const { clusterCount, clusterNames, labels } = body;
+    if (!Number.isSafeInteger(clusterCount) || clusterCount < 2) {
+      throw new ApiError('Số cụm phải là số nguyên từ 2 trở lên.', 400);
+    }
+    if (!Array.isArray(clusterNames) || clusterNames.length !== clusterCount || clusterNames.some((name) => typeof name !== 'string' || !name.trim())) {
+      throw new ApiError('Cần nhập đủ tên cho từng cụm.', 400);
+    }
+    if (!Array.isArray(labels) || labels.some((item) => !item || typeof item !== 'object' || Array.isArray(item) || !Number.isSafeInteger(item.customerId) || !Number.isSafeInteger(item.label) || item.label < 0 || item.label >= clusterCount)) {
+      throw new ApiError('Danh sách nhãn bán giám sát không hợp lệ.', 400);
+    }
+    res.json(await bridge.request({ action: 'cluster_ss', clusterCount, clusterNames, labels }));
+  });
   app.use('/api', (_req, _res, next) => next(new ApiError('API không tồn tại.', 404)));
   app.use(express.static(path.join(__dirname, 'public')));
   app.use((error, _req, res, _next) => {
     if (error.type === 'entity.parse.failed') return res.status(400).json({ error: 'Nội dung JSON không hợp lệ.' });
+    if (error.type === 'entity.too.large') return res.status(413).json({ error: 'Nội dung yêu cầu vượt giới hạn cho phép.' });
     res.status(error.status || 500).json({ error: error.status ? error.message : 'Lỗi server. Xem log để biết chi tiết.' });
   });
   return { app, bridge };

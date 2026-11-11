@@ -156,6 +156,73 @@ test('missing Python executable returns actionable error', async (t) => {
   assert.match(result.body.error, /Không khởi động được Python/);
 });
 
+test('SSFCM validates input, covers every label, paginates and preserves other results', async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'customer-lab-ss-'));
+  const dataPath = path.join(directory, 'data.csv');
+  t.after(() => { fs.unlinkSync(dataPath); fs.rmdirSync(directory); });
+  const lines = ['Invoice,StockCode,Description,Quantity,InvoiceDate,Price,Customer ID,Country'];
+  for (let i = 0; i < 60; i++) lines.push(`I${i},001A,Product,${1 + i % 9},2011-${String(1 + i % 12).padStart(2, '0')}-01 10:00,${1.25 + i},${12000 + i},UK`);
+  fs.writeFileSync(dataPath, lines.join('\n'));
+  const { request, url } = await start(t, { dataPath });
+  const payload = { clusterCount: 2, clusterNames: [' Tiềm năng ', 'Trung thành'], labels: [{ customerId: 12000, label: 0 }, { customerId: 12051, label: 1 }] };
+  assert.equal((await request('/api/cluster/ss', 'POST', payload)).status, 409);
+  assert.equal((await request('/api/table?table=ss_clustered')).status, 409);
+  for (const body of [null, [], 1, {}, { ...payload, clusterCount: 1 }, { ...payload, clusterCount: true }, { ...payload, clusterNames: ['A', ' '] }, { ...payload, clusterNames: ['A'] }, { ...payload, labels: {} }, { ...payload, labels: [null] }, { ...payload, labels: [{ customerId: '12000', label: 0 }] }, { ...payload, labels: [{ customerId: 12000, label: true }] }, { ...payload, labels: [{ customerId: 12000, label: 2 }] }]) {
+    assert.equal((await request('/api/cluster/ss', 'POST', body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await request('/api/cluster/ss', 'POST')).status, 400);
+  const malformed = await fetch(url + '/api/cluster/ss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' });
+  assert.equal(malformed.status, 400);
+  assert.equal((await request('/api/process', 'POST')).body.rfmClusterLimit, 60);
+  const processed = (await request('/api/table?table=processed')).body;
+  await request('/api/cluster', 'POST');
+  await request('/api/cluster/auto', 'POST');
+  const fixed = (await request('/api/table?table=clustered')).body;
+  const automatic = (await request('/api/table?table=auto_clustered')).body;
+  const missing = await request('/api/cluster/ss', 'POST', { ...payload, labels: payload.labels.slice(0, 1) });
+  assert.equal(missing.status, 422);
+  assert.match(missing.body.error, /Cần gán đầy đủ loại nhãn.*Trung thành/);
+  assert.equal((await request('/api/table?table=ss_clustered')).status, 409);
+  const result = await request('/api/cluster/ss', 'POST', payload);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.ssClusterCount, 2);
+  assert.deepEqual(result.body.ssClusterNames, ['Tiềm năng', 'Trung thành']);
+  const first = (await request('/api/table?table=ss_clustered')).body;
+  const second = (await request('/api/table?table=ss_clustered&page=2')).body;
+  assert.deepEqual(first.columns, [...processed.columns.filter((column) => column !== 'Segment'), 'SSFCM_Label']);
+  assert.deepEqual(first.rows.map((row) => row.slice(0, -1)), processed.rows.map((row) => row.slice(0, -1)));
+  assert.equal(first.rows.length + second.rows.length, 60);
+  assert.equal(first.rows[0].at(-1), 0);
+  assert.equal(second.rows[1].at(-1), 1);
+  assert.ok([...first.rows, ...second.rows].every((row) => Number.isInteger(row.at(-1)) && row.at(-1) >= 0 && row.at(-1) < 2));
+  const invalid = [
+    [{ ...payload, clusterNames: ['A', ' a '] }, 400],
+    [{ ...payload, labels: [...payload.labels, payload.labels[0]] }, 400],
+    [{ ...payload, labels: [{ customerId: 99999, label: 0 }] }, 400],
+    [{ ...payload, labels: [] }, 422],
+    [{ ...payload, clusterCount: 61, clusterNames: Array.from({ length: 61 }, (_, i) => `Cụm ${i}`) }, 422],
+  ];
+  for (const [body, status] of invalid) {
+    assert.equal((await request('/api/cluster/ss', 'POST', body)).status, status);
+    assert.deepEqual((await request('/api/table?table=ss_clustered')).body, first);
+  }
+  assert.equal((await request('/api/cluster/ss', 'POST', { ...payload, padding: 'x'.repeat(120000) })).status, 200);
+  assert.equal((await request('/api/cluster/ss', 'POST', { ...payload, padding: 'x'.repeat(2 * 1024 * 1024) })).status, 413);
+  const allLabels = Array.from({ length: 60 }, (_, i) => ({ customerId: 12000 + i, label: i % 2 }));
+  assert.equal((await request('/api/cluster/ss', 'POST', { ...payload, labels: allLabels })).status, 200);
+  const all = (await request('/api/table?table=ss_clustered')).body;
+  assert.deepEqual(all.rows.map((row) => row.at(-1)), allLabels.slice(0, 50).map((item) => item.label));
+  const finalProcessed = (await request('/api/table?table=processed')).body;
+  assert.deepEqual(finalProcessed.columns, processed.columns);
+  assert.deepEqual(finalProcessed.rows, processed.rows);
+  for (const [table, original] of [['clustered', fixed], ['auto_clustered', automatic]]) {
+    const actual = (await request('/api/table?table=' + table)).body;
+    assert.deepEqual(actual.rows, original.rows);
+    assert.equal(actual.clusterCount, original.clusterCount);
+    assert.deepEqual(actual.elbow, original.elbow);
+  }
+});
+
 test('worker timeout ends the session and clears the request lock', async (t) => {
   const bridge = new PythonBridge({ timeout: 1 });
   t.after(() => bridge.close());

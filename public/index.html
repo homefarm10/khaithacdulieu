@@ -28,7 +28,7 @@
     <section class="workspace" aria-label="Bảng dữ liệu khách hàng">
       <div class="workspace-heading">
         <div><p class="eyebrow" id="table-kicker">DỮ LIỆU ĐẦU VÀO</p><h2 id="table-title">Dữ liệu giao dịch</h2><p id="table-description">Toàn bộ dữ liệu ban đầu, giữ nguyên các cột và giá trị từ file CSV.</p></div>
-        <div class="actions"><button class="button secondary" id="process-button" disabled>Phân cụm khách hàng <span aria-hidden="true">→</span></button><button class="button primary" id="cluster-button" aria-expanded="false" aria-controls="cluster-options" hidden disabled>Phân cụm bằng FCM <span aria-hidden="true">→</span></button><button class="button primary" id="auto-cluster-button" hidden disabled>Phân cụm tự động <span aria-hidden="true">→</span></button></div>
+        <div class="actions"><button class="button secondary" id="process-button" disabled>Phân cụm khách hàng <span aria-hidden="true">→</span></button><button class="button primary" id="cluster-button" aria-expanded="false" aria-controls="cluster-options" hidden disabled>Phân cụm bằng FCM <span aria-hidden="true">→</span></button><button class="button primary" id="ss-cluster-button" aria-expanded="false" aria-controls="ss-options" hidden disabled>Phân cụm bằng SSFCM <span aria-hidden="true">→</span></button><button class="button primary" id="auto-cluster-button" hidden disabled>Phân cụm tự động <span aria-hidden="true">→</span></button></div>
       </div>
       <section class="cluster-options" id="cluster-options" aria-label="Lựa chọn phân cụm FCM" hidden>
         <fieldset id="cluster-options-fields" disabled>
@@ -42,6 +42,26 @@
               <button class="button primary" type="submit">Phân cụm theo số cụm yêu cầu</button>
             </form>
           </div>
+        </fieldset>
+      </section>
+      <section class="cluster-options ss-options" id="ss-options" aria-label="Thiết lập phân cụm SSFCM" hidden>
+        <fieldset id="ss-options-fields" disabled>
+          <legend>Phân cụm bán giám sát SSFCM</legend>
+          <form id="ss-count-form" class="ss-count-form" novalidate>
+            <div class="cluster-input"><label for="ss-cluster-count">Số cụm</label><input id="ss-cluster-count" type="number" min="2" step="1" required placeholder="Ví dụ: 3" aria-describedby="ss-error"></div>
+            <button class="button primary" type="submit">Tiếp tục</button>
+          </form>
+          <form id="ss-names-form" novalidate hidden>
+            <p class="ss-instruction">Nhập tên từng cụm theo thứ tự nhãn 0, 1, 2… Sau khi xác nhận, số cụm và tên sẽ được giữ cố định đến khi tải lại trang.</p>
+            <div id="ss-name-inputs" class="ss-name-inputs"></div>
+            <button class="button primary" type="submit">Bắt đầu gán nhãn</button>
+          </form>
+          <div id="ss-label-controls" hidden>
+            <p class="ss-instruction">Chọn nhãn tại cột bên phải. Mỗi loại nhãn cần ít nhất một khách hàng; các dòng khác có thể để “Chưa gán nhãn”. Lựa chọn được giữ khi phân trang và chuyển chế độ.</p>
+            <ul id="ss-label-counts" class="ss-label-counts" aria-live="polite"></ul>
+            <button class="button primary" id="ss-run-button" type="button">Chạy phân cụm SSFCM</button>
+          </div>
+          <p id="ss-error" class="cluster-count-error" role="alert" hidden></p>
         </fieldset>
       </section>
       <div class="table-toolbar">
@@ -65,6 +85,7 @@
       </div>
     </section>
     <aside class="note"><span aria-hidden="true">ⓘ</span><p id="note-text">Bắt đầu với dữ liệu gốc. Nhấn “Phân cụm khách hàng” để làm sạch và tính các chỉ số RFM.</p></aside>
+    <aside class="note" id="ss-legend" hidden><span aria-hidden="true">ⓘ</span><p id="ss-legend-text"></p></aside>
     <footer><span>Customer Lab <span aria-hidden="true">/</span> RFM & Fuzzy C-Means</span><span>Dữ liệu được xử lý trên máy của bạn</span></footer>
   </main>
 </body>
