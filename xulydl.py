@@ -15,13 +15,50 @@ def xulydulieu(path, save_csv=True):
     df["InvoiceDate"] = pd.to_datetime(df["InvoiceDate"])
 
     # Bỏ hóa đơn hủy, số lượng và giá không hợp lệ
-    df = df[
-        ~df["Invoice"].astype(str).str.upper().str.startswith("C")
-        & (df["Quantity"] > 0)
-        & (df["Price"] > 0)
-    ].copy()
+    # df = df[
+    #     ~df["Invoice"].astype(str).str.upper().str.startswith("C")
+    #     & (df["Quantity"] > 0)
+    #     & (df["Price"] > 0)
+    # ].copy()
 
-    df["Customer ID"] = df["Customer ID"].astype("int64")
+    # df["Customer ID"] = df["Customer ID"].astype("int64")
+
+    # Bỏ hóa đơn hủy, số lượng và giá không hợp lệ
+    df = df.sort_values("InvoiceDate", kind="stable").reset_index(drop=True).copy()
+
+    keys = ["Customer ID", "StockCode"]
+    group = df.groupby(keys, sort=False, dropna=False)
+
+    # 1. Tổng số lượng tích lũy của từng khách hàng và sản phẩm
+    df["_net"] = group["Quantity"].cumsum()
+
+    # 2. Bỏ phần hoàn dư, tránh trừ phần dư đó vào lần mua sau
+    lowest = df.groupby(keys, sort=False, dropna=False)["_net"].cummin()
+    df["_balance"] = df["_net"] - lowest.clip(upper=0)
+
+    # 3. Số dư thấp nhất từ mỗi dòng đến cuối nhóm
+    # Đảo thứ tự để tính từ cuối lên; pandas tự căn lại theo index
+    future_min = (
+        df.iloc[::-1]
+        .groupby(keys, sort=False, dropna=False)["_balance"]
+        .cummin()
+    )
+
+    # 4. Tính số lượng còn lại của từng dòng mua
+    purchased = df["Quantity"].clip(lower=0)
+    balance_before = df["_balance"] - purchased
+
+    df["Quantity"] = np.minimum(
+        purchased,
+        (future_min - balance_before).clip(lower=0)
+    )
+
+    # Giữ dòng mua còn hàng và tính lại thành tiền
+    df = df.loc[df["Quantity"] > 0].drop(columns=["_net", "_balance"]).copy()
+
+
+
+
 
 
     # 3. Tính tiền của từng dòng sản phẩm

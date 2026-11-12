@@ -85,6 +85,29 @@ async function connect(url) {
       throw new Error(`UI wait timed out: ${expression}. ${JSON.stringify(state)}`);
     }
     const idle = "document.getElementById('status').hidden && document.getElementById('error').hidden";
+    async function checkVisibleTable(table) {
+      const actual = await evaluate(`(async () => {
+        const page = document.getElementById('page-input').value;
+        const data = await (await fetch('/api/table?table=${table}&page=' + page)).json();
+        const indices = data.columns.map((_, index) => index).filter(index => data.columns[index] !== 'Segment');
+        const expectedColumns = indices.map(index => data.columns[index]);
+        const hasDropdown = !!document.querySelector('.ss-label-select');
+        return {
+          expectedColumns: ['STT', ...expectedColumns, ...(hasDropdown ? ['Chọn nhãn bán giám sát'] : [])],
+          actualColumns: [...document.querySelectorAll('#table-head th')].map(cell => cell.textContent),
+          expectedRows: data.rows.map(row => indices.map(index => row[index] == null ? '' : String(row[index]))),
+          actualRows: [...document.querySelectorAll('#table-body tr')].map(row => [...row.cells].slice(1, hasDropdown ? -1 : undefined).map(cell => cell.textContent)),
+          columnCount: expectedColumns.length + Number(hasDropdown),
+          reportedCount: document.getElementById('row-count').textContent,
+          description: document.getElementById('table-description').textContent,
+          note: document.getElementById('note-text').textContent,
+        };
+      })()`);
+      assert.deepEqual(actual.actualColumns, actual.expectedColumns, `${table}: tiêu đề phải đúng thứ tự và không có Segment.`);
+      assert.deepEqual(actual.actualRows, actual.expectedRows, `${table}: giá trị phải nằm đúng cột sau khi ẩn Segment.`);
+      assert.ok(actual.reportedCount.endsWith(`· ${actual.columnCount} cột`), `${table}: thống kê số cột hiển thị phải đúng.`);
+      assert.doesNotMatch(actual.description + actual.note, /Segment/);
+    }
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}` });
     await waitFor(`document.querySelectorAll('#table-body tr').length === 50 && ${idle}`);
     assert.equal(await evaluate("document.querySelectorAll('#table-head th').length"), 9);
@@ -95,7 +118,8 @@ async function connect(url) {
     assert.equal(await evaluate("document.querySelector('#table-body td').textContent"), '51');
     await evaluate("document.getElementById('process-button').click()");
     await waitFor(`document.querySelector('.tab.active').dataset.table === 'processed' && ${idle}`);
-    assert.equal(await evaluate("document.querySelectorAll('#table-head th').length"), 10);
+    assert.equal(await evaluate("document.querySelectorAll('#table-head th').length"), 9);
+    await checkVisibleTable('processed');
     assert.equal(await evaluate("document.getElementById('auto-cluster-button').hidden"), false);
     assert.equal(await evaluate("document.getElementById('auto-cluster-button').disabled"), false);
     assert.equal(await evaluate("document.getElementById('ss-cluster-button').hidden"), false);
@@ -116,6 +140,8 @@ async function connect(url) {
     await evaluate("document.getElementById('cluster-button').click(); document.getElementById('default-cluster-button').click()");
     assert.equal(await evaluate("document.getElementById('cluster-options-fields').disabled && document.getElementById('default-cluster-button').matches(':disabled')"), true);
     await waitFor(`document.querySelector('.tab.active').dataset.table === 'clustered' && ${idle}`);
+    assert.equal(await evaluate("document.querySelectorAll('#table-head th').length"), 10);
+    await checkVisibleTable('clustered');
     assert.equal(await evaluate("document.querySelector('#table-head th:last-child').textContent"), 'FCM_Label');
     assert.equal(await evaluate("document.querySelectorAll('.label-cell').length"), 50);
     assert.match(await evaluate("document.getElementById('note-text').textContent"), /m = 1\.5\./);
@@ -139,6 +165,7 @@ async function connect(url) {
     await evaluate("document.getElementById('next').click()");
     await waitFor(`document.getElementById('page-input').value === '2' && ${idle}`);
     assert.match(await evaluate("document.getElementById('note-text').textContent"), /Số cụm: 5;/);
+    await checkVisibleTable('clustered');
     assert.equal(await evaluate("document.querySelector('#table-body td').textContent"), '51');
     await evaluate("document.getElementById('cluster-count').value = '3'; document.getElementById('custom-cluster-form').requestSubmit()");
     await waitFor(`/Số cụm: 3;/.test(document.getElementById('note-text').textContent) && document.getElementById('page-input').value === '1' && ${idle}`);
@@ -159,6 +186,8 @@ async function connect(url) {
     assert.equal(await evaluate("document.getElementById('auto-cluster-button').disabled && document.getElementById('cluster-button').disabled && document.getElementById('process-button').disabled"), true);
     assert.equal(await evaluate("document.getElementById('cluster-count').matches(':disabled') && document.querySelector('#custom-cluster-form button').matches(':disabled')"), true);
     await waitFor(`document.querySelector('.tab.active').dataset.table === 'auto_clustered' && ${idle}`);
+    assert.equal(await evaluate("document.querySelectorAll('#table-head th').length"), 10);
+    await checkVisibleTable('auto_clustered');
     assert.equal(await evaluate("document.getElementById('cluster-options').hidden"), true);
     assert.equal(await evaluate("document.querySelector('#table-head th:last-child').textContent"), 'FCM_Label');
     assert.equal(await evaluate("document.querySelectorAll('.label-cell').length"), 50);
@@ -171,6 +200,7 @@ async function connect(url) {
     for (const table of ['raw', 'processed', 'clustered', 'auto_clustered']) {
       await evaluate(`document.querySelector('[data-table="${table}"]').click()`);
       await waitFor(`document.querySelector('.tab.active').dataset.table === '${table}' && ${idle}`);
+      await checkVisibleTable(table);
     }
     const output = path.join(__dirname, '..', '.preview');
     fs.mkdirSync(output, { recursive: true });
@@ -208,6 +238,7 @@ async function connect(url) {
     assert.match(await evaluate("document.getElementById('ss-error').textContent"), /trùng nhau/);
     await evaluate("document.getElementById('ss-name-0').value = ' Tiềm năng '; document.getElementById('ss-name-1').value = 'Trung thành'; document.getElementById('ss-name-2').value = 'Khách mới'; document.getElementById('ss-names-form').requestSubmit()");
     await waitFor(`document.querySelectorAll('.ss-label-select').length === 50 && ${idle}`);
+    await checkVisibleTable('processed');
     assert.equal(await evaluate("document.getElementById('ss-names-form').hidden && document.getElementById('ss-count-form').hidden"), true);
     assert.equal(await evaluate("document.querySelectorAll('[data-table]').length"), 4);
     assert.equal(await evaluate("document.getElementById('ss-options').textContent.includes('Thiết lập lại')"), false);
@@ -235,6 +266,7 @@ async function connect(url) {
     await evaluate("document.getElementById('ss-run-button').click()");
     assert.equal(await evaluate("document.getElementById('ss-options-fields').disabled && [...document.querySelectorAll('.ss-label-select')].every(select => select.disabled)"), true);
     await waitFor(`document.getElementById('table-title').textContent === 'Kết quả phân cụm SSFCM' && ${idle}`);
+    await checkVisibleTable('ss_clustered');
     assert.equal(await evaluate("document.querySelector('#table-head th:nth-last-child(2)').textContent"), 'SSFCM_Label');
     assert.equal(await evaluate("document.querySelector('#table-body tr .label-cell').textContent"), '2');
     assert.equal(await evaluate("document.querySelector('.ss-label-select').value"), '2');
@@ -245,7 +277,8 @@ async function connect(url) {
     await evaluate("document.getElementById('cluster-button').click()");
     await waitFor(`document.querySelectorAll('.ss-label-select').length === 0 && ${idle}`);
     assert.equal(await evaluate("document.getElementById('ss-options').hidden"), true);
-    assert.equal(await evaluate("[...document.querySelectorAll('#table-head th')].some(cell => cell.textContent === 'Segment')"), true);
+    assert.equal(await evaluate("[...document.querySelectorAll('#table-head th')].some(cell => cell.textContent === 'Segment')"), false);
+    await checkVisibleTable('processed');
     await evaluate("document.getElementById('ss-cluster-button').click()");
     await waitFor(`document.getElementById('table-title').textContent === 'Kết quả phân cụm SSFCM' && ${idle}`);
     assert.equal(await evaluate("document.getElementById('page-input').value"), '3');
@@ -282,6 +315,7 @@ async function connect(url) {
     await evaluate("document.getElementById('table-region').scrollLeft = document.getElementById('table-region').scrollWidth; document.getElementById('ss-options').scrollIntoView({ block: 'start' })");
     assert.ok(await evaluate("(() => { const rect = document.querySelector('td.ss-label-column').getBoundingClientRect(); return rect.left >= 0 && rect.right <= window.innerWidth; })()"));
     await screenshot('ssfcm-mobile.png');
+    await checkVisibleTable('ss_clustered');
     await cdp.send('Page.reload');
     await waitFor(`document.querySelectorAll('#table-body tr').length === 50 && document.querySelector('.tab.active').dataset.table === 'raw' && ${idle}`);
     await evaluate("document.getElementById('process-button').click()");

@@ -2,9 +2,9 @@ const $ = (id) => document.getElementById(id);
 const format = new Intl.NumberFormat('vi-VN');
 const views = {
   raw: { title: 'Dữ liệu giao dịch', kicker: 'DỮ LIỆU ĐẦU VÀO', description: 'Toàn bộ dữ liệu ban đầu, giữ nguyên các cột và giá trị từ file CSV.', note: 'Bắt đầu với dữ liệu gốc. Nhấn “Phân cụm khách hàng” để làm sạch và tính các chỉ số RFM.' },
-  processed: { title: 'Hồ sơ RFM khách hàng', kicker: 'DỮ LIỆU SAU XỬ LÝ', description: 'Mỗi dòng là một khách hàng với chỉ số RFM, điểm số và nhóm Segment.', note: 'Segment được gán theo quy tắc RFM. Chọn “Phân cụm bằng FCM” để dùng mặc định 11 cụm hoặc nhập số cụm tùy chọn; chọn “Phân cụm tự động” để Elbow chọn số cụm cho FCM.' },
-  clustered: { title: 'Kết quả phân cụm FCM', kicker: 'PHÂN CỤM HOÀN TẤT', description: 'Bảng RFM được bổ sung cột FCM_Label từ kết quả phân cụm.', note: 'FCM_Label là nhãn số bắt đầu từ 0 do FCM trả về. Segment là nhóm theo quy tắc RFM, được giữ nguyên.' },
-  auto_clustered: { title: 'Kết quả phân cụm tự động', kicker: 'ELBOW + FCM HOÀN TẤT', description: 'Bảng khách hàng với nhãn FCM_Label, sử dụng số cụm được chọn tự động bằng Elbow.', note: 'FCM_Label là nhãn số bắt đầu từ 0 do FCM trả về. Segment là nhóm theo quy tắc RFM, được giữ nguyên.' },
+  processed: { title: 'Hồ sơ RFM khách hàng', kicker: 'DỮ LIỆU SAU XỬ LÝ', description: 'Mỗi dòng là một khách hàng với các chỉ số RFM và điểm số tương ứng.', note: 'Chọn “Phân cụm bằng FCM” để dùng mặc định 11 cụm hoặc nhập số cụm tùy chọn; chọn “Phân cụm tự động” để Elbow chọn số cụm cho FCM.' },
+  clustered: { title: 'Kết quả phân cụm FCM', kicker: 'PHÂN CỤM HOÀN TẤT', description: 'Bảng RFM được bổ sung cột FCM_Label từ kết quả phân cụm.', note: 'FCM_Label là nhãn số bắt đầu từ 0 do FCM trả về.' },
+  auto_clustered: { title: 'Kết quả phân cụm tự động', kicker: 'ELBOW + FCM HOÀN TẤT', description: 'Bảng khách hàng với nhãn FCM_Label, sử dụng số cụm được chọn tự động bằng Elbow.', note: 'FCM_Label là nhãn số bắt đầu từ 0 do FCM trả về.' },
 };
 let current = 'raw';
 let page = 1;
@@ -126,7 +126,7 @@ function render(data, preserveScroll = false) {
   }
   $('ss-legend').hidden = !showResult;
   $('ss-legend-text').textContent = showResult ? 'Chú thích nhãn — ' + ss.names.map((name, index) => `${index}: ${name}`).join('; ') : '';
-  const indices = data.columns.map((_, index) => index).filter((index) => !semi || (data.columns[index] !== 'Segment' && (data.columns[index] !== 'SSFCM_Label' || showResult)));
+  const indices = data.columns.map((_, index) => index).filter((index) => data.columns[index] !== 'Segment' && (!semi || data.columns[index] !== 'SSFCM_Label' || showResult));
   const columns = indices.map((index) => data.columns[index]);
   if (semi) columns.push('Chọn nhãn bán giám sát');
   $('table-head').replaceChildren();
