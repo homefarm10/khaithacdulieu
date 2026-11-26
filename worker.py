@@ -58,11 +58,14 @@ class DataService:
             pages = max(1, (len(frame) + 49) // 50)
             if page > pages:
                 raise RequestError("Trang vượt quá số trang hiện có.")
-            rows = json.loads(frame.iloc[(page - 1) * 50:page * 50].to_json(
+            page_frame = frame.iloc[(page - 1) * 50:page * 50]
+            if name != "raw":
+                page_frame = page_frame.drop(columns="Segment", errors="ignore")
+            rows = json.loads(page_frame.to_json(
                 orient="values", force_ascii=False, double_precision=15
             ))
             return {
-                "table": name, "columns": list(frame.columns), "rows": rows,
+                "table": name, "columns": list(page_frame.columns), "rows": rows,
                 "page": page, "pageSize": 50, "total": len(frame),
                 "totalPages": pages, **self.metadata(),
             }
