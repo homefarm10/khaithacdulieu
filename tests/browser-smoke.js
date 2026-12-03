@@ -94,60 +94,54 @@ async function connect(url) {
     assert.equal(await evaluate("document.querySelector('#table-body td').textContent"), '51');
     await evaluate("document.getElementById('process-button').click()");
     await waitFor(`document.querySelector('.tab.active').dataset.table === 'processed' && ${idle}`);
-    assert.equal(await evaluate("document.querySelectorAll('#table-head th').length"), 10);
+    assert.equal(await evaluate("document.querySelector('#table-head th:last-child').textContent"), 'RFM_Score');
     assert.equal(await evaluate("document.getElementById('auto-cluster-button').hidden"), false);
     assert.equal(await evaluate("document.getElementById('auto-cluster-button').disabled"), false);
     await evaluate(`window.fcmRequests = []; const originalFetch = window.fetch; window.fetch = (...args) => { if (args[0] === '/api/cluster') window.fcmRequests.push(JSON.parse(args[1].body)); return originalFetch(...args); };`);
     assert.equal(await evaluate("document.getElementById('cluster-options').hidden"), true);
     await evaluate("document.getElementById('cluster-button').click()");
     assert.equal(await evaluate("document.getElementById('cluster-options').hidden"), false);
-    assert.equal(await evaluate("document.getElementById('custom-cluster-button') === null"), true);
+    assert.equal(await evaluate("document.querySelectorAll('#cluster-options button').length"), 1);
     assert.equal(await evaluate("document.getElementById('custom-cluster-form').hidden"), false);
     assert.equal(await evaluate("document.getElementById('cluster-count').value"), '');
-    assert.ok(await evaluate("(() => { const fixed = document.getElementById('default-cluster-button').getBoundingClientRect(); const form = document.getElementById('custom-cluster-form').getBoundingClientRect(); const input = document.getElementById('cluster-count').getBoundingClientRect(); const submit = document.querySelector('#custom-cluster-form button').getBoundingClientRect(); const hint = document.getElementById('cluster-count-hint').getBoundingClientRect(); return fixed.right < form.left && input.right < submit.left && Math.abs(input.top - submit.top) < 3 && hint.top >= input.bottom; })()"), 'Desktop: nút mặc định bên trái, ô nhập và nút chạy cùng hàng bên phải, hướng dẫn dưới ô nhập.');
+    assert.ok(await evaluate("(() => { const fieldset = document.getElementById('cluster-options-fields').getBoundingClientRect(); const input = document.getElementById('cluster-count').getBoundingClientRect(); const submit = document.querySelector('#custom-cluster-form button').getBoundingClientRect(); const hint = document.getElementById('cluster-count-hint').getBoundingClientRect(); return input.left - fieldset.left < 30 && submit.left - input.right > 0 && submit.left - input.right < 24 && Math.abs(input.top - submit.top) < 3 && hint.top >= input.bottom; })()"), 'Trên desktop, ô nhập và nút chạy nằm cạnh nhau ở bên trái, hướng dẫn nằm dưới ô nhập.');
     assert.equal(await evaluate("document.getElementById('cluster-button').getAttribute('aria-expanded')"), 'true');
     assert.equal(await evaluate("document.querySelector('.tab.active').dataset.table"), 'processed');
     assert.equal(await evaluate('window.fcmRequests.length'), 0);
     await evaluate("document.getElementById('cluster-button').click()");
     assert.equal(await evaluate("document.getElementById('cluster-options').hidden"), true);
-    await evaluate("document.getElementById('cluster-button').click(); document.getElementById('default-cluster-button').click()");
-    assert.equal(await evaluate("document.getElementById('cluster-options-fields').disabled && document.getElementById('default-cluster-button').matches(':disabled')"), true);
-    await waitFor(`document.querySelector('.tab.active').dataset.table === 'clustered' && ${idle}`);
-    assert.equal(await evaluate("document.querySelector('#table-head th:last-child').textContent"), 'FCM_Label');
-    assert.equal(await evaluate("document.querySelectorAll('.label-cell').length"), 50);
-    assert.match(await evaluate("document.getElementById('note-text').textContent"), /m = 1\.5\./);
-    assert.match(await evaluate("document.getElementById('note-text').textContent"), /Số cụm: 11;/);
-    assert.equal(await evaluate("document.getElementById('custom-cluster-form').hidden"), false);
-    assert.equal(await evaluate("document.getElementById('cluster-count').value"), '');
+    await evaluate("document.getElementById('cluster-button').click()");
     const originalRows = await evaluate("document.getElementById('table-body').textContent");
     for (const value of ['', '2.5', '-1', '0', '1']) {
       await evaluate(`document.getElementById('cluster-count').value = ${JSON.stringify(value)}; document.getElementById('custom-cluster-form').requestSubmit()`);
       assert.equal(await evaluate("document.getElementById('cluster-count-error').hidden"), false);
       assert.equal(await evaluate("document.getElementById('cluster-count').getAttribute('aria-invalid')"), 'true');
       assert.match(await evaluate("document.getElementById('cluster-count-error').textContent"), /số nguyên từ 2/);
-      assert.equal(await evaluate('window.fcmRequests.length'), 1);
+      assert.equal(await evaluate('window.fcmRequests.length'), 0);
       assert.equal(await evaluate("document.getElementById('table-body').textContent"), originalRows);
     }
-    // Submit the custom count with the keyboard, then change it and return to default.
+    // Submit the count with the keyboard, then use the button to change it.
     await evaluate("document.getElementById('cluster-count').value = '5'; document.getElementById('cluster-count').dispatchEvent(new Event('input')); document.getElementById('cluster-count').focus()");
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' });
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await waitFor(`/Số cụm: 5;/.test(document.getElementById('note-text').textContent) && ${idle}`);
+    assert.equal(await evaluate("document.querySelector('.tab.active').dataset.table"), 'clustered');
+    assert.equal(await evaluate("document.querySelector('#table-head th:last-child').textContent"), 'FCM_Label');
+    assert.equal(await evaluate("document.querySelectorAll('.label-cell').length"), 50);
+    assert.match(await evaluate("document.getElementById('note-text').textContent"), /m = 1\.5\./);
     await evaluate("document.getElementById('next').click()");
     await waitFor(`document.getElementById('page-input').value === '2' && ${idle}`);
     assert.match(await evaluate("document.getElementById('note-text').textContent"), /Số cụm: 5;/);
     assert.equal(await evaluate("document.querySelector('#table-body td').textContent"), '51');
-    await evaluate("document.getElementById('cluster-count').value = '3'; document.getElementById('custom-cluster-form').requestSubmit()");
+    assert.equal(await evaluate("(() => { document.getElementById('cluster-count').value = '3'; const submit = document.querySelector('#custom-cluster-form button'); submit.click(); return submit.matches(':disabled'); })()"), true);
     await waitFor(`/Số cụm: 3;/.test(document.getElementById('note-text').textContent) && document.getElementById('page-input').value === '1' && ${idle}`);
-    await evaluate("document.getElementById('default-cluster-button').click()");
-    await waitFor(`/Số cụm: 11;/.test(document.getElementById('note-text').textContent) && ${idle}`);
-    assert.deepEqual(await evaluate('window.fcmRequests'), [{ clusterCount: 11 }, { clusterCount: 5 }, { clusterCount: 3 }, { clusterCount: 11 }]);
+    assert.deepEqual(await evaluate('window.fcmRequests'), [{ clusterCount: 5 }, { clusterCount: 3 }]);
     const successfulRows = await evaluate("document.getElementById('table-body').textContent");
     await evaluate("document.getElementById('cluster-count').value = '9007199254740991'; document.getElementById('custom-cluster-form').requestSubmit()");
     await waitFor("document.getElementById('status').hidden && !document.getElementById('error').hidden");
     assert.match(await evaluate("document.getElementById('error-text').textContent"), /tối đa/);
     assert.equal(await evaluate("document.getElementById('table-body').textContent"), successfulRows);
-    assert.match(await evaluate("document.getElementById('note-text').textContent"), /Số cụm: 11;/);
+    assert.match(await evaluate("document.getElementById('note-text').textContent"), /Số cụm: 3;/);
     await evaluate("document.getElementById('cluster-count').value = '5'; document.getElementById('custom-cluster-form').requestSubmit()");
     await waitFor(`/Số cụm: 5;/.test(document.getElementById('note-text').textContent) && ${idle}`);
     await evaluate("document.getElementById('auto-cluster-button').click()");
@@ -181,7 +175,7 @@ async function connect(url) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     assert.equal(await evaluate("document.getElementById('cluster-options').hidden"), false);
     assert.equal(await evaluate("document.getElementById('custom-cluster-form').hidden"), false);
-    assert.ok(await evaluate("(() => { const fixed = document.getElementById('default-cluster-button').getBoundingClientRect(); const input = document.getElementById('cluster-count').getBoundingClientRect(); const hint = document.getElementById('cluster-count-hint').getBoundingClientRect(); const submit = document.querySelector('#custom-cluster-form button').getBoundingClientRect(); return fixed.bottom < input.top && input.bottom <= hint.top && hint.bottom < submit.top; })()"), 'Mobile: nút mặc định, ô nhập, hướng dẫn và nút chạy phải xếp dọc.');
+    assert.ok(await evaluate("(() => { const input = document.getElementById('cluster-count').getBoundingClientRect(); const hint = document.getElementById('cluster-count-hint').getBoundingClientRect(); const submit = document.querySelector('#custom-cluster-form button').getBoundingClientRect(); return input.bottom <= hint.top && hint.bottom < submit.top && input.left === submit.left; })()"), 'Trên mobile, ô nhập, hướng dẫn và nút chạy xếp dọc và căn trái.');
     assert.ok(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Trang mobile không được tràn ngang.');
     assert.ok(await evaluate("[...document.querySelectorAll('.tab, .actions button, .cluster-options button, #cluster-count')].every(element => { const rect = element.getBoundingClientRect(); return rect.left >= 0 && rect.right <= window.innerWidth; })"), 'Các nút, ô nhập và tab phải nằm trong chiều rộng mobile.');
     await evaluate("document.getElementById('cluster-count').value = '3'; document.getElementById('custom-cluster-form').requestSubmit()");
@@ -189,7 +183,7 @@ async function connect(url) {
     assert.ok(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'Kết quả tùy chỉnh mobile không được tràn ngang.');
     await screenshot('mobile.png');
     assert.deepEqual(cdp.errors, [], 'Không có lỗi JavaScript trên trình duyệt.');
-    console.log('PASS: Browser desktop/mobile, hai lựa chọn FCM, nhập liệu, bàn phím, đổi số cụm, giữ kết quả khi lỗi, phân trang, Elbow + FCM và chuyển bốn bảng. Ảnh kiểm tra: .preview/');
+    console.log('PASS: Giao diện FCM trên desktop và mobile, nhập liệu, bàn phím, đổi số cụm, giữ kết quả khi lỗi, phân trang, Elbow + FCM và chuyển bốn bảng. Ảnh kiểm tra tại .preview/.');
   } finally {
     if (cdp) cdp.close();
     if (browserConnection) {
